@@ -331,20 +331,55 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(false);
 
   const [transactions, setTxs] = useState<Transaction[]>(() => {
-    try { const s = localStorage.getItem('cp_txs_v4'); return s ? JSON.parse(s) : SEED_TXS; } catch { return SEED_TXS; }
+    try {
+      const s = localStorage.getItem('cp_txs_v4');
+      if (s) {
+        const parsed = JSON.parse(s);
+        if (Array.isArray(parsed)) return parsed.filter(Boolean);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return SEED_TXS;
   });
 
   const [clients, setClients] = useState<Client[]>(() => {
-    try { const s = localStorage.getItem('cp_cli_v2'); return s ? JSON.parse(s) : SEED_CLIENTS; } catch { return SEED_CLIENTS; }
+    try {
+      const s = localStorage.getItem('cp_cli_v2');
+      if (s) {
+        const parsed = JSON.parse(s);
+        if (Array.isArray(parsed)) return parsed.filter(Boolean);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return SEED_CLIENTS;
   });
 
   const [taxRate, setTaxRate] = useState<number>(() => {
-    const s = localStorage.getItem('cp_tax_v3');
-    return s ? parseFloat(s) : 15;
+    try {
+      const s = localStorage.getItem('cp_tax_v3');
+      if (s) {
+        const val = parseFloat(s);
+        if (!isNaN(val)) return val;
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return 15;
   });
 
   const [rebalances, setRebalances] = useState<Rebalance[]>(() => {
-    try { const s = localStorage.getItem('cp_reb_v1'); return s ? JSON.parse(s) : SEED_REBALANCES; } catch { return SEED_REBALANCES; }
+    try {
+      const s = localStorage.getItem('cp_reb_v1');
+      if (s) {
+        const parsed = JSON.parse(s);
+        if (Array.isArray(parsed)) return parsed.filter(Boolean);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return SEED_REBALANCES;
   });
 
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
