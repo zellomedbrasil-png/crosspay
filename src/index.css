@@ -43,7 +43,7 @@
   /* Text — Escala rigorosa */
   --text-high:   #f8fafc;   /* Títulos, valores */
   --text-medium: #94a3b8;   /* Labels, subtítulos */
-  --text-low:    #4b5e75;   /* Auxiliares, disabled */
+  --text-low:    #7c8ba1;   /* Auxiliares, disabled (melhoria contraste WCAG) */
   --text-xlow:   #2d3d52;   /* Separadores visuais */
 
   /* Borders */
@@ -499,7 +499,17 @@ body {
   letter-spacing: -0.1px;
 }
 
-.btn:active { transform: translateY(1px); }
+.btn:active {
+  transform: translateY(0) scale(0.97);
+}
+
+.spread-chip:active,
+.filter-tab:active,
+.collapse-btn:active,
+.icon-btn:active,
+tbody tr:active {
+  transform: scale(0.97);
+}
 
 .btn-ghost {
   background: rgba(255, 255, 255, 0.02);
@@ -1018,10 +1028,12 @@ tbody tr:last-child td { border-bottom: none; }
 
 .field-input::placeholder { color: var(--text-xlow); }
 
-.field-input:focus, .field-select:focus {
+.field-input:focus-visible, .field-select:focus-visible {
   background: var(--bg-input-focus);
   border-color: var(--brand-primary);
-  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.1);
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 1px;
+  box-shadow: 0 0 12px var(--brand-primary-glow);
 }
 
 .field-select {
@@ -1080,9 +1092,11 @@ tbody tr:last-child td { border-bottom: none; }
 }
 
 .search-input::placeholder { color: var(--text-xlow); }
-.search-input:focus {
+.search-input:focus-visible {
   border-color: var(--brand-primary);
-  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.08);
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 1px;
+  box-shadow: 0 0 12px var(--brand-primary-glow);
 }
 
 .filter-tabs {
