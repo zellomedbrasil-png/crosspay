@@ -1331,6 +1331,69 @@ tbody tr:last-child td { border-bottom: none; }
 .fiscal-key { color: var(--text-medium); font-weight: 500; }
 .fiscal-val { font-family: var(--font-mono); font-weight: 700; }
 
+/* ─── ADDED FINTECH PREMIUM STYLES ────────────────────────────────────────── */
+.chart-container {
+  width: 100%;
+  height: 100%;
+}
+
+.finance-chart text {
+  fill: var(--text-medium);
+  font-family: var(--font-mono);
+}
+
+.finance-chart rect {
+  transition: fill 0.2s ease, opacity 0.2s ease;
+}
+
+.finance-chart rect:hover {
+  fill: var(--brand-primary);
+  opacity: 0.95;
+  cursor: pointer;
+}
+
+.finance-chart circle {
+  transition: r 0.15s ease, fill 0.15s ease;
+}
+
+.finance-chart circle:hover {
+  r: 5;
+  fill: #fff;
+  cursor: pointer;
+}
+
+.operation-preview-box {
+  animation: slideDownFade 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.client-status-badge-container {
+  animation: slideDownFade 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@keyframes slideDownFade {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.risk-select {
+  transition: var(--t-fast);
+}
+
+.risk-select:hover {
+  border-color: var(--border-strong) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+}
+
+.risk-select:focus {
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+}
+
 /* ─── PRINT ───────────────────────────────────────────────────────────────── */
 @media print {
   body * { visibility: hidden; }

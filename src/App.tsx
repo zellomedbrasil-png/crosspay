@@ -5,6 +5,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 type Pair      = 'BRL/USDT' | 'USDT/BOB';
 type TxStatus  = 'Concluído' | 'Pendente' | 'Falhou';
 type KycStatus = 'Aprovado' | 'Em Análise' | 'Bloqueado';
+type RiskLevel = 'Baixo' | 'Médio' | 'Alto';
 type Page      = 'dashboard' | 'operations' | 'treasury' | 'compliance' | 'settings';
 
 interface Transaction {
@@ -31,9 +32,27 @@ interface Client {
   country: string;
   flag: string;
   kyc: KycStatus;
+  risk: RiskLevel;
   since: string;
   txCount: number;
   totalVolume: number;
+}
+
+interface Rebalance {
+  id: string;
+  timestamp: string;
+  fromWallet: 'BRL' | 'USDT' | 'BOB';
+  toWallet: 'BRL' | 'USDT' | 'BOB';
+  amountFrom: number;
+  rate: number;
+  amountTo: number;
+  notes: string;
+}
+
+interface HistoryPoint {
+  date: string;
+  volumeUsd: number;
+  profitUsd: number;
 }
 
 // ─── SEED DATA ────────────────────────────────────────────────────────────────
@@ -47,11 +66,25 @@ const SEED_TXS: Transaction[] = [
 ];
 
 const SEED_CLIENTS: Client[] = [
-  { id: 'CLI-001', name: 'Roberto Arcanjo',        doc: '123.456.789-00', country: 'Brasil',  flag: '🇧🇷', kyc: 'Aprovado',   since: '01/03/2026', txCount: 12, totalVolume: 1850000  },
-  { id: 'CLI-002', name: 'Importadora La Paz SRL', doc: '20-4829381-3',   country: 'Bolívia', flag: '🇧🇴', kyc: 'Aprovado',   since: '15/01/2026', txCount: 28, totalVolume: 5400000  },
-  { id: 'CLI-003', name: 'Ana Silva Medeiros',      doc: '987.654.321-11', country: 'Brasil',  flag: '🇧🇷', kyc: 'Em Análise', since: '02/06/2026', txCount: 1,  totalVolume: 80000    },
-  { id: 'CLI-004', name: 'Bolívia Mineração Ltda',  doc: '10-2938481-9',   country: 'Bolívia', flag: '🇧🇴', kyc: 'Aprovado',   since: '10/02/2026', txCount: 45, totalVolume: 12300000 },
-  { id: 'CLI-005', name: 'Carlos Eduardo Santos',   doc: '456.123.789-22', country: 'Brasil',  flag: '🇧🇷', kyc: 'Bloqueado',  since: '28/05/2026', txCount: 0,  totalVolume: 0        },
+  { id: 'CLI-001', name: 'Roberto Arcanjo',        doc: '123.456.789-00', country: 'Brasil',  flag: '🇧🇷', kyc: 'Aprovado',   risk: 'Baixo', since: '01/03/2026', txCount: 12, totalVolume: 1850000  },
+  { id: 'CLI-002', name: 'Importadora La Paz SRL', doc: '20-4829381-3',   country: 'Bolívia', flag: '🇧🇴', kyc: 'Aprovado',   risk: 'Médio', since: '15/01/2026', txCount: 28, totalVolume: 5400000  },
+  { id: 'CLI-003', name: 'Ana Silva Medeiros',      doc: '987.654.321-11', country: 'Brasil',  flag: '🇧🇷', kyc: 'Em Análise', risk: 'Médio', since: '02/06/2026', txCount: 1,  totalVolume: 80000    },
+  { id: 'CLI-004', name: 'Bolívia Mineração Ltda',  doc: '10-2938481-9',   country: 'Bolívia', flag: '🇧🇴', kyc: 'Aprovado',   risk: 'Baixo', since: '10/02/2026', txCount: 45, totalVolume: 12300000 },
+  { id: 'CLI-005', name: 'Carlos Eduardo Santos',   doc: '456.123.789-22', country: 'Brasil',  flag: '🇧🇷', kyc: 'Bloqueado',  risk: 'Alto',  since: '28/05/2026', txCount: 0,  totalVolume: 0        },
+];
+
+const SEED_REBALANCES: Rebalance[] = [
+  { id: 'REB-101', timestamp: '05/06/2026 17:00:00', fromWallet: 'USDT', toWallet: 'BRL', amountFrom: 50000, rate: 5.18, amountTo: 259000, notes: 'Recarga de liquidez BRL via Pix OTC Partner' },
+];
+
+const SEED_HISTORY: HistoryPoint[] = [
+  { date: '03/06', volumeUsd: 142000, profitUsd: 2150 },
+  { date: '04/06', volumeUsd: 185000, profitUsd: 2980 },
+  { date: '05/06', volumeUsd: 210000, profitUsd: 3400 },
+  { date: '06/06', volumeUsd: 380000, profitUsd: 5930 },
+  { date: '07/06', volumeUsd: 290000, profitUsd: 4620 },
+  { date: '08/06', volumeUsd: 430000, profitUsd: 6890 },
+  { date: '09/06', volumeUsd: 520000, profitUsd: 8450 },
 ];
 
 const BASE_BRL  = 1_500_000;
@@ -91,6 +124,66 @@ const PAGE_LABEL: Record<Page, string> = {
   compliance:  'Compliance / KYC',
   settings:    'Configurações',
 };
+
+const ChartSVG = () => {
+  const maxVol = Math.max(...SEED_HISTORY.map(h => h.volumeUsd), 1);
+  const maxProf = Math.max(...SEED_HISTORY.map(h => h.profitUsd), 1);
+  
+  const width = 500;
+  const height = 150;
+  const padding = 25;
+  
+  const linePoints = SEED_HISTORY.map((h, i) => {
+    const x = padding + (i * (width - padding * 2) / (SEED_HISTORY.length - 1));
+    const y = height - padding - (h.profitUsd * (height - padding * 2) / maxProf);
+    return `${x},${y}`;
+  }).join(' ');
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} className="finance-chart" style={{ width: '100%', height: '100%' }}>
+      {/* Grid lines */}
+      {[0, 0.25, 0.5, 0.75, 1].map((r, idx) => {
+        const y = padding + r * (height - padding * 2);
+        return (
+          <line key={idx} x1={padding} y1={y} x2={width - padding} y2={y} stroke="var(--border-subtle)" strokeWidth="0.5" strokeDasharray="3 3" />
+        );
+      })}
+      
+      {/* Bars for volume */}
+      {SEED_HISTORY.map((h, i) => {
+        const x = padding + (i * (width - padding * 2) / (SEED_HISTORY.length - 1)) - 8;
+        const barHeight = (h.volumeUsd * (height - padding * 2) / maxVol);
+        const y = height - padding - barHeight;
+        return (
+          <rect key={i} x={x} y={y} width="16" height={barHeight} fill="var(--brand-primary-dim)" rx="2" stroke="var(--brand-primary)" strokeWidth="0.5" style={{ opacity: 0.7 }} />
+        );
+      })}
+      
+      {/* Profit line */}
+      <polyline fill="none" stroke="var(--brand-emerald)" strokeWidth="2" points={linePoints} />
+      
+      {/* Dots on line */}
+      {SEED_HISTORY.map((h, i) => {
+        const x = padding + (i * (width - padding * 2) / (SEED_HISTORY.length - 1));
+        const y = height - padding - (h.profitUsd * (height - padding * 2) / maxProf);
+        return (
+          <circle key={i} cx={x} cy={y} r="3" fill="var(--brand-emerald)" stroke="var(--bg-elevated)" strokeWidth="1" />
+        );
+      })}
+
+      {/* X Axis Labels */}
+      {SEED_HISTORY.map((h, i) => {
+        const x = padding + (i * (width - padding * 2) / (SEED_HISTORY.length - 1));
+        return (
+          <text key={i} x={x} y={height - 5} fill="var(--text-medium)" fontSize="7" textAnchor="middle" fontFamily="var(--font-mono)">
+            {h.date}
+          </text>
+        );
+      })}
+    </svg>
+  );
+};
+
 // ─── APP ──────────────────────────────────────────────────────────────────────
 
 export default function App() {
@@ -110,6 +203,10 @@ export default function App() {
     return s ? parseFloat(s) : 15;
   });
 
+  const [rebalances, setRebalances] = useState<Rebalance[]>(() => {
+    try { const s = localStorage.getItem('cp_reb_v1'); return s ? JSON.parse(s) : SEED_REBALANCES; } catch { return SEED_REBALANCES; }
+  });
+
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [filter,     setFilter]     = useState<'Tudo' | Pair>('Tudo');
   const [query,      setQuery]      = useState('');
@@ -125,6 +222,13 @@ export default function App() {
   const [fStat,   setFStat]   = useState<TxStatus>('Concluído');
   const [fNotes,  setFNotes]  = useState('');
 
+  // Form state — rebalancing simulator
+  const [rebFrom, setRebFrom] = useState<'BRL' | 'USDT' | 'BOB'>('USDT');
+  const [rebTo, setRebTo] = useState<'BRL' | 'USDT' | 'BOB'>('BRL');
+  const [rebAmount, setRebAmount] = useState('');
+  const [rebRate, setRebRate] = useState('');
+  const [rebNotes, setRebNotes] = useState('');
+
   // Form state — new client
   const [ncName,    setNcName]    = useState('');
   const [ncDoc,     setNcDoc]     = useState('');
@@ -137,6 +241,16 @@ export default function App() {
   useEffect(() => { localStorage.setItem('cp_txs_v4', JSON.stringify(transactions)); }, [transactions]);
   useEffect(() => { localStorage.setItem('cp_cli_v2', JSON.stringify(clients)); },     [clients]);
   useEffect(() => { localStorage.setItem('cp_tax_v3', taxRate.toString()); },          [taxRate]);
+  useEffect(() => { localStorage.setItem('cp_reb_v1', JSON.stringify(rebalances)); },  [rebalances]);
+
+  // Dynamic compliance registry search
+  const selectedClientFromRegistry = useMemo(() => {
+    if (!fDoc && !fName) return null;
+    return clients.find(c => 
+      (fDoc && c.doc.replace(/\D/g, '') === fDoc.replace(/\D/g, '')) ||
+      (fName && c.name.toLowerCase() === fName.toLowerCase())
+    );
+  }, [clients, fDoc, fName]);
 
   // Preset spread
   const applySpread = (pct: number) => {
@@ -165,9 +279,20 @@ export default function App() {
       }
     });
 
+    // Apply rebalances to wallet balances
+    rebalances.forEach(r => {
+      if (r.fromWallet === 'BRL') brl -= r.amountFrom;
+      else if (r.fromWallet === 'USDT') usdt -= r.amountFrom;
+      else if (r.fromWallet === 'BOB') bob -= r.amountFrom;
+
+      if (r.toWallet === 'BRL') brl += r.amountTo;
+      else if (r.toWallet === 'USDT') usdt += r.amountTo;
+      else if (r.toWallet === 'BOB') bob += r.amountTo;
+    });
+
     const tax = gross > 0 ? gross * taxRate / 100 : 0;
     return { ttv, gross, tax, net: gross - tax, brlVol, bobVol, brlPnl, bobPnl, count, brl, usdt, bob };
-  }, [transactions, taxRate]);
+  }, [transactions, rebalances, taxRate]);
 
   const volPct = useMemo(() => {
     const total = acc.brlVol + acc.bobVol;
@@ -198,6 +323,30 @@ export default function App() {
     const v = parseFloat(fInput), cliR = parseFloat(fCli), costR = parseFloat(fCost);
     if ([v, cliR, costR].some(n => isNaN(n) || n <= 0)) { alert('Preencha todos os campos numéricos corretamente.'); return; }
 
+    // Compliance Check
+    if (selectedClientFromRegistry) {
+      if (selectedClientFromRegistry.kyc === 'Bloqueado') {
+        alert('ERRO DE COMPLIANCE: Operação recusada. Esta contraparte está Bloqueada no sistema.');
+        return;
+      }
+      
+      // Calculate daily accumulated volume for this client (only completed txs)
+      const clientTxToday = transactions.filter(t => t.clientDoc.replace(/\D/g, '') === selectedClientFromRegistry.doc.replace(/\D/g, '') && t.status === 'Concluído');
+      const currentVolumeBrl = clientTxToday.reduce((sum, t) => {
+        const valBrl = t.pair === 'BRL/USDT' ? t.inputVal : t.inputVal * 5.20;
+        return sum + valBrl;
+      }, 0);
+      
+      const newTxVolumeBrl = fPair === 'BRL/USDT' ? v : v * 5.20;
+      const totalProjectedVolumeBrl = currentVolumeBrl + newTxVolumeBrl;
+      
+      const limit = selectedClientFromRegistry.risk === 'Baixo' ? 500000 : selectedClientFromRegistry.risk === 'Médio' ? 150000 : 0;
+      if (totalProjectedVolumeBrl > limit) {
+        alert(`ALERTA DE COMPLIANCE: Esta operação excede o limite diário de R$ ${fmtNum(limit)} para o perfil de risco do cliente.\nVolume acumulado projetado: R$ ${fmtNum(totalProjectedVolumeBrl)}.`);
+        return;
+      }
+    }
+
     let out = 0, profL = 0, profU = 0;
     if (fPair === 'BRL/USDT') { out = v / cliR; profL = v * (1 - costR / cliR); profU = profL / costR; }
     else                       { out = v * cliR; profL = v * (cliR - costR);     profU = profL / costR; }
@@ -219,6 +368,42 @@ export default function App() {
       notes:       fNotes,
     }, ...p]);
     setFInput(''); setFCli(''); setFCost(''); setFName(''); setFDoc(''); setFNotes('');
+  };
+
+  // Rebalancing logic
+  const handleRebalance = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = parseFloat(rebAmount);
+    const rate = parseFloat(rebRate) || 1;
+    if (isNaN(amount) || amount <= 0) { alert('Digite um valor de transferência válido.'); return; }
+    if (rebFrom === rebTo) { alert('Selecione carteiras de origem e destino diferentes.'); return; }
+    
+    const sourceBalance = rebFrom === 'BRL' ? acc.brl : rebFrom === 'USDT' ? acc.usdt : acc.bob;
+    if (amount > sourceBalance) {
+      alert(`Saldo insuficiente na carteira de origem. Saldo disponível: ${rebFrom === 'BRL' ? fmtBRL(acc.brl) : rebFrom === 'USDT' ? fmtNum(acc.usdt) + ' USDT' : fmtBOB(acc.bob)}`);
+      return;
+    }
+    
+    const amountDest = amount * rate;
+    
+    setRebalances(prev => [
+      {
+        id: `REB-${Math.floor(100 + Math.random() * 900)}`,
+        timestamp: nowTs(),
+        fromWallet: rebFrom,
+        toWallet: rebTo,
+        amountFrom: amount,
+        rate: rate,
+        amountTo: amountDest,
+        notes: rebNotes.trim() || 'Ajuste de liquidez de tesouraria'
+      },
+      ...prev
+    ]);
+    
+    setRebAmount('');
+    setRebRate('');
+    setRebNotes('');
+    alert('Operação de rebalanceamento registrada com sucesso e saldos atualizados.');
   };
 
   const simulateTx = () => {
@@ -291,7 +476,7 @@ export default function App() {
     setClients(p => [{
       id: `CLI-${String(p.length + 1).padStart(3, '0')}`,
       name: ncName.trim(), doc: ncDoc.trim(), country: ncCountry, flag: ncFlag,
-      kyc: 'Em Análise', since: nowTs().split(' ')[0], txCount: 0, totalVolume: 0,
+      kyc: 'Em Análise', risk: 'Médio', since: nowTs().split(' ')[0], txCount: 0, totalVolume: 0,
     }, ...p]);
     setNcName(''); setNcDoc('');
   };
@@ -302,6 +487,29 @@ export default function App() {
     const sym = status === 'Concluído' ? '✓' : status === 'Pendente' ? '◷' : '✕';
     return <div className={`tx-icon ${cls}`}>{sym}</div>;
   };
+
+  // Operations Preview calculations
+  const previewVolIn = parseFloat(fInput) || 0;
+  const previewCostRate = parseFloat(fCost) || 0;
+  const previewCliRate = parseFloat(fCli) || 0;
+
+  let previewVolOut = 0;
+  let previewProfitUsd = 0;
+  let previewSpreadPct = 0;
+
+  if (previewVolIn > 0 && previewCostRate > 0 && previewCliRate > 0) {
+    if (fPair === 'BRL/USDT') {
+      previewVolOut = previewVolIn / previewCliRate;
+      const profitBrl = previewVolIn * (1 - previewCostRate / previewCliRate);
+      previewProfitUsd = profitBrl / previewCostRate;
+      previewSpreadPct = ((previewCliRate - previewCostRate) / previewCostRate) * 100;
+    } else { // USDT/BOB
+      previewVolOut = previewVolIn * previewCliRate;
+      const profitBob = previewVolIn * (previewCliRate - previewCostRate);
+      previewProfitUsd = profitBob / previewCostRate;
+      previewSpreadPct = ((previewCliRate - previewCostRate) / previewCostRate) * 100;
+    }
+  }
 
   // ─── RENDER ──────────────────────────────────────────────────────────────────
   return (
@@ -416,6 +624,31 @@ export default function App() {
 
                 {/* Left column */}
                 <div className="gap-stack">
+
+                  {/* Historical Analytics Chart */}
+                  <div className="card">
+                    <div className="card-header">
+                      <span className="card-title">Performance de Lucro & Volume Operacional (7D)</span>
+                      <span className="text-emerald fw-700 font-mono" style={{ fontSize: '0.82rem' }}>
+                        Lucro Médio: {fmtUSD(SEED_HISTORY.reduce((sum, h) => sum + h.profitUsd, 0) / SEED_HISTORY.length)}
+                      </span>
+                    </div>
+                    <div className="card-body">
+                      <div className="chart-container" style={{ position: 'relative', height: '170px' }}>
+                        <ChartSVG />
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'center', gap: '20px', marginTop: '10px', fontSize: '0.72rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                          <span style={{ display: 'inline-block', width: '12px', height: '12px', background: 'var(--brand-primary)', borderRadius: '2px', opacity: 0.7 }} />
+                          <span style={{ color: 'var(--text-medium)' }}>Volume (USDT)</span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                          <span style={{ display: 'inline-block', width: '15px', height: '2.5px', background: 'var(--brand-emerald)' }} />
+                          <span style={{ color: 'var(--text-medium)' }}>Lucro (USDT)</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
 
                   {/* Volume chart */}
                   <div className="card">
@@ -548,6 +781,32 @@ export default function App() {
                         value={fDoc} onChange={e => setFDoc(e.target.value)} required />
                     </div>
 
+                    {selectedClientFromRegistry && (
+                      <div className="client-status-badge-container" style={{
+                        padding: '10px 14px',
+                        borderRadius: 'var(--radius-md)',
+                        background: selectedClientFromRegistry.kyc === 'Aprovado' ? 'rgba(16, 185, 129, 0.04)' : selectedClientFromRegistry.kyc === 'Em Análise' ? 'rgba(245, 158, 11, 0.04)' : 'rgba(244, 63, 94, 0.05)',
+                        border: `1px solid ${selectedClientFromRegistry.kyc === 'Aprovado' ? 'rgba(16, 185, 129, 0.15)' : selectedClientFromRegistry.kyc === 'Em Análise' ? 'rgba(245, 158, 11, 0.15)' : 'rgba(244, 63, 94, 0.2)'}`,
+                        fontSize: '0.75rem',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '6px'
+                      }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span>Contraparte: <strong style={{ color: 'var(--text-high)' }}>{selectedClientFromRegistry.name}</strong></span>
+                          <span className={`kyc-tag ${selectedClientFromRegistry.kyc === 'Aprovado' ? 'k-aprovado' : selectedClientFromRegistry.kyc === 'Em Análise' ? 'k-analise' : 'k-bloqueado'}`} style={{ fontSize: '0.65rem' }}>
+                            KYC: {selectedClientFromRegistry.kyc}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span>Risco: <strong style={{ color: selectedClientFromRegistry.risk === 'Baixo' ? 'var(--brand-emerald)' : selectedClientFromRegistry.risk === 'Médio' ? 'var(--brand-amber)' : 'var(--brand-rose)' }}>{selectedClientFromRegistry.risk}</strong></span>
+                          <span>
+                            Limite: <strong style={{ color: 'var(--text-high)' }}>R$ {fmtNum(selectedClientFromRegistry.risk === 'Baixo' ? 500000 : selectedClientFromRegistry.risk === 'Médio' ? 150000 : 0)}/dia</strong>
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="form-grid">
                       <div className="field">
                         <label className="field-label">Par de Câmbio</label>
@@ -617,9 +876,52 @@ export default function App() {
                       </div>
                     </div>
 
+                    {previewVolIn > 0 && previewCostRate > 0 && previewCliRate > 0 && (
+                      <div className="operation-preview-box" style={{
+                        background: 'rgba(14, 165, 233, 0.04)',
+                        border: '1px solid rgba(14, 165, 233, 0.15)',
+                        borderRadius: 'var(--radius-md)',
+                        padding: '12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '6px',
+                        fontSize: '0.78rem'
+                      }}>
+                        <div style={{ fontWeight: 700, color: 'var(--brand-primary)', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.5px', fontSize: '0.7rem' }}>
+                          Preview da Operação
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ color: 'var(--text-medium)' }}>Entrega estimada:</span>
+                          <span className="mono fw-700 text-sky">
+                            {fmtNum(previewVolOut)} {fPair.split('/')[1]}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ color: 'var(--text-medium)' }}>Spread Efetivo:</span>
+                          <span className="mono fw-700 text-amber">
+                            {previewSpreadPct > 0 ? `+${previewSpreadPct.toFixed(2)}%` : `${previewSpreadPct.toFixed(2)}%`}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ color: 'var(--text-medium)' }}>Lucro Operacional:</span>
+                          <span className="mono fw-700 text-emerald">
+                            {fmtUSD(previewProfitUsd)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
                     <button type="submit" className="btn btn-primary"
-                      style={{ width: '100%', justifyContent: 'center', padding: '10px', marginTop: '4px' }}>
-                      + Registrar Operação
+                      disabled={selectedClientFromRegistry?.kyc === 'Bloqueado'}
+                      style={{ 
+                        width: '100%', 
+                        justifyContent: 'center', 
+                        padding: '10px', 
+                        marginTop: '4px',
+                        opacity: selectedClientFromRegistry?.kyc === 'Bloqueado' ? 0.5 : 1,
+                        cursor: selectedClientFromRegistry?.kyc === 'Bloqueado' ? 'not-allowed' : 'pointer'
+                      }}>
+                      {selectedClientFromRegistry?.kyc === 'Bloqueado' ? '✕ CLIENTE BLOQUEADO' : '+ Registrar Operação'}
                     </button>
                   </form>
                 </div>
@@ -811,6 +1113,104 @@ export default function App() {
                   </div>
                 </div>
               </div>
+
+              {/* Simulador de Rebalanceamento e Logs de Auditoria */}
+              <div style={{ display: 'grid', gridTemplateColumns: '350px 1fr', gap: 'var(--space-5)' }}>
+                {/* Form card */}
+                <div className="card" style={{ height: 'fit-content' }}>
+                  <div className="card-header">
+                    <span className="card-title">Simulador de Rebalanceamento</span>
+                  </div>
+                  <div className="card-body">
+                    <form onSubmit={handleRebalance} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                      <div className="field">
+                        <label className="field-label">Carteira de Origem</label>
+                        <select className="field-select" value={rebFrom} onChange={e => setRebFrom(e.target.value as any)}>
+                          <option value="BRL">BRL · Pix / Bancos</option>
+                          <option value="USDT">USDT · Hot Wallet</option>
+                          <option value="BOB">BOB · Caixa La Paz</option>
+                        </select>
+                      </div>
+
+                      <div className="field">
+                        <label className="field-label">Carteira de Destino</label>
+                        <select className="field-select" value={rebTo} onChange={e => setRebTo(e.target.value as any)}>
+                          <option value="BRL">BRL · Pix / Bancos</option>
+                          <option value="USDT">USDT · Hot Wallet</option>
+                          <option value="BOB">BOB · Caixa La Paz</option>
+                        </select>
+                      </div>
+
+                      <div className="field">
+                        <label className="field-label">Valor de Envio ({rebFrom})</label>
+                        <input className="field-input" type="number" step="any" placeholder="Ex: 50000"
+                          value={rebAmount} onChange={e => setRebAmount(e.target.value)} required />
+                      </div>
+
+                      <div className="field">
+                        <label className="field-label">Taxa de Execução (de {rebFrom} para {rebTo})</label>
+                        <input className="field-input" type="number" step="any" placeholder="Ex: 5.20"
+                          value={rebRate} onChange={e => setRebRate(e.target.value)} required />
+                        <span className="field-hint">
+                          Quantidade recebida na carteira de destino por 1 unidade da carteira de origem.
+                        </span>
+                      </div>
+
+                      <div className="field">
+                        <label className="field-label">Notas / Justificativa</label>
+                        <input className="field-input" type="text" placeholder="Ex: Reposição de caixa físico"
+                          value={rebNotes} onChange={e => setRebNotes(e.target.value)} />
+                      </div>
+
+                      <button type="submit" className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', marginTop: '4px' }}>
+                        ⚡ Executar Rebalanceamento
+                      </button>
+                    </form>
+                  </div>
+                </div>
+
+                {/* Audit logs card */}
+                <div className="card">
+                  <div className="card-header">
+                    <span className="card-title">Histórico de Auditoria — Rebalanceamentos</span>
+                  </div>
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Timestamp</th>
+                          <th>ID</th>
+                          <th>Origem</th>
+                          <th>Destino</th>
+                          <th className="align-right">Valor Enviado</th>
+                          <th className="align-right">Taxa</th>
+                          <th className="align-right">Valor Recebido</th>
+                          <th>Notas</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rebalances.map(r => (
+                          <tr key={r.id}>
+                            <td style={{ color: 'var(--text-low)', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>{r.timestamp}</td>
+                            <td><span className="mono fw-700" style={{ fontSize: '0.78rem' }}>{r.id}</span></td>
+                            <td><span className={`currency-tag ${r.fromWallet.toLowerCase()}`}>{r.fromWallet}</span></td>
+                            <td><span className={`currency-tag ${r.toWallet.toLowerCase()}`}>{r.toWallet}</span></td>
+                            <td className="align-right mono" style={{ fontSize: '0.8rem' }}>
+                              {r.fromWallet === 'BRL' ? fmtBRL(r.amountFrom) : r.fromWallet === 'USDT' ? `${fmtNum(r.amountFrom)} USDT` : fmtBOB(r.amountFrom)}
+                            </td>
+                            <td className="align-right mono" style={{ fontSize: '0.8rem', color: 'var(--text-medium)' }}>{fmtNum(r.rate)}</td>
+                            <td className="align-right mono text-emerald fw-700" style={{ fontSize: '0.8rem' }}>
+                              {r.toWallet === 'BRL' ? fmtBRL(r.amountTo) : r.toWallet === 'USDT' ? `${fmtNum(r.amountTo)} USDT` : fmtBOB(r.amountTo)}
+                            </td>
+                            <td style={{ fontSize: '0.75rem', color: 'var(--text-medium)' }}>{r.notes}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
             </div>
           )}
 
@@ -839,7 +1239,8 @@ export default function App() {
                         <th>Contraparte</th>
                         <th>Documento</th>
                         <th>País</th>
-                        <th className="align-center">KYC</th>
+                        <th className="align-center">Risco</th>
+                        <th className="align-center">Status KYC</th>
                         <th className="align-right">Transações</th>
                         <th className="align-right">Volume Total</th>
                         <th>Desde</th>
@@ -847,7 +1248,6 @@ export default function App() {
                     </thead>
                     <tbody>
                       {clients.map(c => {
-                        const cls = c.kyc === 'Aprovado' ? 'k-aprovado' : c.kyc === 'Em Análise' ? 'k-analise' : 'k-bloqueado';
                         return (
                           <tr key={c.id}>
                             <td>
@@ -866,7 +1266,54 @@ export default function App() {
                               </span>
                             </td>
                             <td className="align-center">
-                              <span className={`kyc-tag ${cls}`}>{c.kyc}</span>
+                              <select 
+                                className={`risk-select r-${c.risk.toLowerCase()}`}
+                                value={c.risk}
+                                onChange={e => {
+                                  const newRisk = e.target.value as RiskLevel;
+                                  setClients(prev => prev.map(item => item.id === c.id ? { ...item, risk: newRisk } : item));
+                                }}
+                                style={{
+                                  background: 'rgba(255,255,255,0.03)',
+                                  border: '1px solid var(--border-default)',
+                                  color: c.risk === 'Baixo' ? 'var(--brand-emerald)' : c.risk === 'Médio' ? 'var(--brand-amber)' : 'var(--brand-rose)',
+                                  borderRadius: 'var(--radius-sm)',
+                                  padding: '4px 8px',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 'bold',
+                                  outline: 'none',
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                <option value="Baixo" style={{ color: 'var(--brand-emerald)', background: 'var(--bg-elevated)' }}>Baixo</option>
+                                <option value="Médio" style={{ color: 'var(--brand-amber)', background: 'var(--bg-elevated)' }}>Médio</option>
+                                <option value="Alto" style={{ color: 'var(--brand-rose)', background: 'var(--bg-elevated)' }}>Alto</option>
+                              </select>
+                            </td>
+                            <td className="align-center">
+                              <select 
+                                className={`status-select s-${c.kyc.toLowerCase()}`}
+                                value={c.kyc}
+                                onChange={e => {
+                                  const newKyc = e.target.value as KycStatus;
+                                  setClients(prev => prev.map(item => item.id === c.id ? { ...item, kyc: newKyc } : item));
+                                }}
+                                style={{
+                                  background: 'rgba(255,255,255,0.03)',
+                                  border: '1px solid var(--border-default)',
+                                  color: c.kyc === 'Aprovado' ? 'var(--brand-emerald)' : c.kyc === 'Em Análise' ? 'var(--brand-amber)' : 'var(--brand-rose)',
+                                  borderRadius: 'var(--radius-sm)',
+                                  padding: '4px 8px',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 'bold',
+                                  outline: 'none',
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                <option value="Aprovado" style={{ color: 'var(--brand-emerald)', background: 'var(--bg-elevated)' }}>Aprovado</option>
+                                <option value="Em Análise" style={{ color: 'var(--brand-amber)', background: 'var(--bg-elevated)' }}>Em Análise</option>
+                                <option value="Bloqueado" style={{ color: 'var(--brand-rose)', background: 'var(--bg-elevated)' }}>Bloqueado</option>
+                              </select>
                             </td>
                             <td className="align-right mono fw-700" style={{ fontSize: '0.82rem' }}>{c.txCount}</td>
                             <td className="align-right mono text-emerald fw-700" style={{ fontSize: '0.82rem' }}>
