@@ -105,8 +105,10 @@ const nowTs = () => {
   return `${p(d.getDate())}/${p(d.getMonth()+1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 };
 
-const initials = (name: string) =>
-  name.split(' ').slice(0, 2).map(w => w[0]).join('').toUpperCase();
+const initials = (name?: string) => {
+  if (!name || typeof name !== 'string') return '??';
+  return name.trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase();
+};
 
 // ─── SVG ICONS ────────────────────────────────────────────────────────────────
 
@@ -384,10 +386,11 @@ export default function App() {
   // Dynamic compliance registry search
   const selectedClientFromRegistry = useMemo(() => {
     if (!fDoc && !fName) return null;
-    return clients.find(c => 
-      (fDoc && c.doc.replace(/\D/g, '') === fDoc.replace(/\D/g, '')) ||
-      (fName && c.name.toLowerCase() === fName.toLowerCase())
-    );
+    return clients.filter(Boolean).find(c => {
+      const docMatch = fDoc && c.doc && c.doc.replace(/\D/g, '') === fDoc.replace(/\D/g, '');
+      const nameMatch = fName && c.name && c.name.toLowerCase() === fName.toLowerCase();
+      return docMatch || nameMatch;
+    });
   }, [clients, fDoc, fName]);
 
   // Preset spread
@@ -469,7 +472,11 @@ export default function App() {
       }
       
       // Calculate daily accumulated volume for this client (only completed txs)
-      const clientTxToday = transactions.filter(t => t.clientDoc.replace(/\D/g, '') === selectedClientFromRegistry.doc.replace(/\D/g, '') && t.status === 'Concluído');
+      const registryDoc = selectedClientFromRegistry.doc || '';
+      const clientTxToday = transactions.filter(t => {
+        if (!t.clientDoc || !registryDoc) return false;
+        return t.clientDoc.replace(/\D/g, '') === registryDoc.replace(/\D/g, '') && t.status === 'Concluído';
+      });
       const currentVolumeBrl = clientTxToday.reduce((sum, t) => {
         const valBrl = t.pair === 'BRL/USDT' ? t.inputVal : t.inputVal * 5.20;
         return sum + valBrl;
@@ -478,7 +485,8 @@ export default function App() {
       const newTxVolumeBrl = fPair === 'BRL/USDT' ? v : v * 5.20;
       const totalProjectedVolumeBrl = currentVolumeBrl + newTxVolumeBrl;
       
-      const limit = selectedClientFromRegistry.risk === 'Baixo' ? 500000 : selectedClientFromRegistry.risk === 'Médio' ? 150000 : 0;
+      const riskProfile = selectedClientFromRegistry.risk || 'Médio';
+      const limit = riskProfile === 'Baixo' ? 500000 : riskProfile === 'Médio' ? 150000 : 0;
       if (totalProjectedVolumeBrl > limit) {
         alert(`ALERTA DE COMPLIANCE: Esta operação excede o limite diário de R$ ${fmtNum(limit)} para o perfil de risco do cliente.\nVolume acumulado projetado: R$ ${fmtNum(totalProjectedVolumeBrl)}.`);
         return;
@@ -947,31 +955,37 @@ export default function App() {
                         value={fDoc} onChange={e => setFDoc(e.target.value)} required />
                     </div>
 
-                    {selectedClientFromRegistry && (
-                      <div className="client-status-badge-container" style={{
-                        padding: '10px 14px',
-                        borderRadius: 'var(--radius-md)',
-                        background: selectedClientFromRegistry.kyc === 'Aprovado' ? 'rgba(16, 185, 129, 0.04)' : selectedClientFromRegistry.kyc === 'Em Análise' ? 'rgba(245, 158, 11, 0.04)' : 'rgba(244, 63, 94, 0.05)',
-                        border: `1px solid ${selectedClientFromRegistry.kyc === 'Aprovado' ? 'rgba(16, 185, 129, 0.15)' : selectedClientFromRegistry.kyc === 'Em Análise' ? 'rgba(245, 158, 11, 0.15)' : 'rgba(244, 63, 94, 0.2)'}`,
-                        fontSize: '0.75rem',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: '6px'
-                      }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <span>Contraparte: <strong style={{ color: 'var(--text-high)' }}>{selectedClientFromRegistry.name}</strong></span>
-                          <span className={`kyc-tag ${selectedClientFromRegistry.kyc === 'Aprovado' ? 'k-aprovado' : selectedClientFromRegistry.kyc === 'Em Análise' ? 'k-analise' : 'k-bloqueado'}`} style={{ fontSize: '0.65rem' }}>
-                            KYC: {selectedClientFromRegistry.kyc}
-                          </span>
+                     {selectedClientFromRegistry && (() => {
+                      const name = selectedClientFromRegistry.name || 'Sem Nome';
+                      const kyc = selectedClientFromRegistry.kyc || 'Em Análise';
+                      const risk = selectedClientFromRegistry.risk || 'Médio';
+                      const limit = risk === 'Baixo' ? 500000 : risk === 'Médio' ? 150000 : 0;
+                      return (
+                        <div className="client-status-badge-container" style={{
+                          padding: '10px 14px',
+                          borderRadius: 'var(--radius-md)',
+                          background: kyc === 'Aprovado' ? 'rgba(16, 185, 129, 0.04)' : kyc === 'Em Análise' ? 'rgba(245, 158, 11, 0.04)' : 'rgba(244, 63, 94, 0.05)',
+                          border: `1px solid ${kyc === 'Aprovado' ? 'rgba(16, 185, 129, 0.15)' : kyc === 'Em Análise' ? 'rgba(245, 158, 11, 0.15)' : 'rgba(244, 63, 94, 0.2)'}`,
+                          fontSize: '0.75rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '6px'
+                        }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span>Contraparte: <strong style={{ color: 'var(--text-high)' }}>{name}</strong></span>
+                            <span className={`kyc-tag ${kyc === 'Aprovado' ? 'k-aprovado' : kyc === 'Em Análise' ? 'k-analise' : 'k-bloqueado'}`} style={{ fontSize: '0.65rem' }}>
+                              KYC: {kyc}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span>Risco: <strong style={{ color: risk === 'Baixo' ? 'var(--brand-emerald)' : risk === 'Médio' ? 'var(--brand-amber)' : 'var(--brand-rose)' }}>{risk}</strong></span>
+                            <span>
+                              Limite: <strong style={{ color: 'var(--text-high)' }}>R$ {fmtNum(limit)}/dia</strong>
+                            </span>
+                          </div>
                         </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <span>Risco: <strong style={{ color: selectedClientFromRegistry.risk === 'Baixo' ? 'var(--brand-emerald)' : selectedClientFromRegistry.risk === 'Médio' ? 'var(--brand-amber)' : 'var(--brand-rose)' }}>{selectedClientFromRegistry.risk}</strong></span>
-                          <span>
-                            Limite: <strong style={{ color: 'var(--text-high)' }}>R$ {fmtNum(selectedClientFromRegistry.risk === 'Baixo' ? 500000 : selectedClientFromRegistry.risk === 'Médio' ? 150000 : 0)}/dia</strong>
-                          </span>
-                        </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     <div className="form-grid">
                       <div className="field">
@@ -1406,7 +1420,7 @@ export default function App() {
                       const cls = k === 'Aprovado' ? 'k-aprovado' : k === 'Em Análise' ? 'k-analise' : 'k-bloqueado';
                       return (
                         <span key={k} className={`kyc-tag ${cls}`}>
-                          {k}: {clients.filter(c => c.kyc === k).length}
+                          {k}: {clients.filter(c => c && (c.kyc || 'Em Análise') === k).length}
                         </span>
                       );
                     })}
@@ -1427,36 +1441,46 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {clients.map(c => {
+                      {clients.filter(Boolean).map(c => {
+                        const id = c.id || 'CLI-000';
+                        const name = c.name || 'Sem Nome';
+                        const doc = c.doc || '—';
+                        const country = c.country || 'Desconhecido';
+                        const flag = c.flag || '🌐';
+                        const risk = c.risk || 'Médio';
+                        const kyc = c.kyc || 'Em Análise';
+                        const txCount = c.txCount || 0;
+                        const totalVolume = c.totalVolume || 0;
+                        const since = c.since || '—';
                         return (
-                          <tr key={c.id}>
+                          <tr key={id}>
                             <td>
                               <div className="profile-row">
-                                <div className="client-avatar">{initials(c.name)}</div>
+                                <div className="client-avatar">{initials(name)}</div>
                                 <div>
-                                  <div style={{ fontWeight: 600, fontSize: '0.83rem' }}>{c.name}</div>
-                                  <div style={{ fontSize: '0.7rem', color: 'var(--text-low)' }}>{c.id}</div>
+                                  <div style={{ fontWeight: 600, fontSize: '0.83rem' }}>{name}</div>
+                                  <div style={{ fontSize: '0.7rem', color: 'var(--text-low)' }}>{id}</div>
                                 </div>
                               </div>
                             </td>
-                            <td className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-medium)' }}>{c.doc}</td>
+                            <td className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-medium)' }}>{doc}</td>
                             <td>
                               <span style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.82rem' }}>
-                                {c.flag} {c.country}
+                                {flag} {country}
                               </span>
                             </td>
                             <td className="align-center">
                               <select 
-                                className={`risk-select r-${c.risk.toLowerCase()}`}
-                                value={c.risk}
+                                className={`risk-select r-${risk.toLowerCase()}`}
+                                value={risk}
                                 onChange={e => {
                                   const newRisk = e.target.value as RiskLevel;
-                                  setClients(prev => prev.map(item => item.id === c.id ? { ...item, risk: newRisk } : item));
+                                  setClients(prev => prev.map(item => item.id === id ? { ...item, risk: newRisk } : item));
                                 }}
                                 style={{
                                   background: 'rgba(255,255,255,0.03)',
                                   border: '1px solid var(--border-default)',
-                                  color: c.risk === 'Baixo' ? 'var(--brand-emerald)' : c.risk === 'Médio' ? 'var(--brand-amber)' : 'var(--brand-rose)',
+                                  color: risk === 'Baixo' ? 'var(--brand-emerald)' : risk === 'Médio' ? 'var(--brand-amber)' : 'var(--brand-rose)',
                                   borderRadius: 'var(--radius-sm)',
                                   padding: '4px 8px',
                                   fontSize: '0.75rem',
@@ -1472,16 +1496,16 @@ export default function App() {
                             </td>
                             <td className="align-center">
                               <select 
-                                className={`status-select s-${c.kyc.toLowerCase()}`}
-                                value={c.kyc}
+                                className={`status-select s-${kyc.toLowerCase()}`}
+                                value={kyc}
                                 onChange={e => {
                                   const newKyc = e.target.value as KycStatus;
-                                  setClients(prev => prev.map(item => item.id === c.id ? { ...item, kyc: newKyc } : item));
+                                  setClients(prev => prev.map(item => item.id === id ? { ...item, kyc: newKyc } : item));
                                 }}
                                 style={{
                                   background: 'rgba(255,255,255,0.03)',
                                   border: '1px solid var(--border-default)',
-                                  color: c.kyc === 'Aprovado' ? 'var(--brand-emerald)' : c.kyc === 'Em Análise' ? 'var(--brand-amber)' : 'var(--brand-rose)',
+                                  color: kyc === 'Aprovado' ? 'var(--brand-emerald)' : kyc === 'Em Análise' ? 'var(--brand-amber)' : 'var(--brand-rose)',
                                   borderRadius: 'var(--radius-sm)',
                                   padding: '4px 8px',
                                   fontSize: '0.75rem',
@@ -1495,11 +1519,11 @@ export default function App() {
                                 <option value="Bloqueado" style={{ color: 'var(--brand-rose)', background: 'var(--bg-elevated)' }}>Bloqueado</option>
                               </select>
                             </td>
-                            <td className="align-right mono fw-700" style={{ fontSize: '0.82rem' }}>{c.txCount}</td>
+                            <td className="align-right mono fw-700" style={{ fontSize: '0.82rem' }}>{txCount}</td>
                             <td className="align-right mono text-emerald fw-700" style={{ fontSize: '0.82rem' }}>
-                              {c.totalVolume > 0 ? fmtBRL(c.totalVolume) : '—'}
+                              {totalVolume > 0 ? fmtBRL(totalVolume) : '—'}
                             </td>
-                            <td style={{ fontSize: '0.78rem', color: 'var(--text-low)' }}>{c.since}</td>
+                            <td style={{ fontSize: '0.78rem', color: 'var(--text-low)' }}>{since}</td>
                           </tr>
                         );
                       })}
