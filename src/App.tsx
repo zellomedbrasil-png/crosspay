@@ -1,0 +1,1063 @@
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+
+// ─── TYPES ────────────────────────────────────────────────────────────────────
+
+type Pair      = 'BRL/USDT' | 'USDT/BOB';
+type TxStatus  = 'Concluído' | 'Pendente' | 'Falhou';
+type KycStatus = 'Aprovado' | 'Em Análise' | 'Bloqueado';
+type Page      = 'dashboard' | 'operations' | 'treasury' | 'compliance' | 'settings';
+
+interface Transaction {
+  id: string;
+  timestamp: string;
+  pair: Pair;
+  type: 'Compra' | 'Venda';
+  clientName: string;
+  clientDoc: string;
+  inputVal: number;
+  clientRate: number;
+  costRate: number;
+  outputVal: number;
+  profitUsdt: number;
+  profitLocal: number;
+  status: TxStatus;
+  notes: string;
+}
+
+interface Client {
+  id: string;
+  name: string;
+  doc: string;
+  country: string;
+  flag: string;
+  kyc: KycStatus;
+  since: string;
+  txCount: number;
+  totalVolume: number;
+}
+
+// ─── SEED DATA ────────────────────────────────────────────────────────────────
+
+const SEED_TXS: Transaction[] = [
+  { id: 'TX-9021', timestamp: '06/06/2026 09:15:32', pair: 'BRL/USDT', type: 'Compra',  clientName: 'Roberto Arcanjo',        clientDoc: '123.456.789-00', inputVal: 150000, clientRate: 5.25, costRate: 5.20, outputVal: 28571.43, profitLocal: 1428.57, profitUsdt:  274.73, status: 'Concluído', notes: 'Liquidação via Pix banco parceiro' },
+  { id: 'TX-9022', timestamp: '06/06/2026 10:42:11', pair: 'USDT/BOB', type: 'Venda',   clientName: 'Importadora La Paz SRL',  clientDoc: '20-4829381-3',   inputVal:  50000, clientRate: 6.98, costRate: 6.92, outputVal: 349000,   profitLocal: 3000,    profitUsdt:  433.53, status: 'Concluído', notes: 'Transferência física em La Paz' },
+  { id: 'TX-9023', timestamp: '06/06/2026 11:05:00', pair: 'BRL/USDT', type: 'Compra',  clientName: 'Ana Silva Medeiros',      clientDoc: '987.654.321-11', inputVal:  80000, clientRate: 5.26, costRate: 5.21, outputVal: 15209.13, profitLocal:  760.46, profitUsdt:  145.96, status: 'Pendente',  notes: 'Aguardando confirmação TED' },
+  { id: 'TX-9024', timestamp: '06/06/2026 13:30:15', pair: 'USDT/BOB', type: 'Venda',   clientName: 'Bolívia Mineração Ltda',  clientDoc: '10-2938481-9',   inputVal: 120000, clientRate: 7.01, costRate: 6.94, outputVal: 841200,   profitLocal: 8400,    profitUsdt: 1210.37, status: 'Concluído', notes: 'Liquidação OTC expressa' },
+  { id: 'TX-9025', timestamp: '06/06/2026 14:12:45', pair: 'BRL/USDT', type: 'Compra',  clientName: 'Carlos Eduardo Santos',   clientDoc: '456.123.789-22', inputVal: 200000, clientRate: 5.24, costRate: 5.22, outputVal: 38167.94, profitLocal:  763.36, profitUsdt:  146.24, status: 'Falhou',    notes: 'Limite diário do cliente excedido' },
+];
+
+const SEED_CLIENTS: Client[] = [
+  { id: 'CLI-001', name: 'Roberto Arcanjo',        doc: '123.456.789-00', country: 'Brasil',  flag: '🇧🇷', kyc: 'Aprovado',   since: '01/03/2026', txCount: 12, totalVolume: 1850000  },
+  { id: 'CLI-002', name: 'Importadora La Paz SRL', doc: '20-4829381-3',   country: 'Bolívia', flag: '🇧🇴', kyc: 'Aprovado',   since: '15/01/2026', txCount: 28, totalVolume: 5400000  },
+  { id: 'CLI-003', name: 'Ana Silva Medeiros',      doc: '987.654.321-11', country: 'Brasil',  flag: '🇧🇷', kyc: 'Em Análise', since: '02/06/2026', txCount: 1,  totalVolume: 80000    },
+  { id: 'CLI-004', name: 'Bolívia Mineração Ltda',  doc: '10-2938481-9',   country: 'Bolívia', flag: '🇧🇴', kyc: 'Aprovado',   since: '10/02/2026', txCount: 45, totalVolume: 12300000 },
+  { id: 'CLI-005', name: 'Carlos Eduardo Santos',   doc: '456.123.789-22', country: 'Brasil',  flag: '🇧🇷', kyc: 'Bloqueado',  since: '28/05/2026', txCount: 0,  totalVolume: 0        },
+];
+
+const BASE_BRL  = 1_500_000;
+const BASE_USDT =   350_000;
+const BASE_BOB  = 2_500_000;
+
+// ─── HELPERS ──────────────────────────────────────────────────────────────────
+
+const fmtBRL  = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2 }).format(v);
+const fmtUSD  = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 }).format(v);
+const fmtBOB  = (v: number) => `Bs ${new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2 }).format(v)}`;
+const fmtNum  = (v: number) => new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
+const fmtPct  = (v: number) => `${v.toFixed(3)}%`;
+
+const nowTs = () => {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}/${p(d.getMonth()+1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
+
+const initials = (name: string) =>
+  name.split(' ').slice(0, 2).map(w => w[0]).join('').toUpperCase();
+
+// ─── NAV CONFIG ───────────────────────────────────────────────────────────────
+
+const NAV = [
+  { id: 'dashboard'   as Page, icon: '▣', label: 'Dashboard CFO'       },
+  { id: 'operations'  as Page, icon: '⇄', label: 'Mesa de Operações'   },
+  { id: 'treasury'    as Page, icon: '◈', label: 'Tesouraria'          },
+  { id: 'compliance'  as Page, icon: '✦', label: 'Compliance / KYC'    },
+];
+
+const PAGE_LABEL: Record<Page, string> = {
+  dashboard:   'Dashboard CFO',
+  operations:  'Mesa de Operações',
+  treasury:    'Tesouraria & Liquidez',
+  compliance:  'Compliance / KYC',
+  settings:    'Configurações',
+};
+// ─── APP ──────────────────────────────────────────────────────────────────────
+
+export default function App() {
+  const [page,      setPage]      = useState<Page>('dashboard');
+  const [collapsed, setCollapsed] = useState(false);
+
+  const [transactions, setTxs] = useState<Transaction[]>(() => {
+    try { const s = localStorage.getItem('cp_txs_v4'); return s ? JSON.parse(s) : SEED_TXS; } catch { return SEED_TXS; }
+  });
+
+  const [clients, setClients] = useState<Client[]>(() => {
+    try { const s = localStorage.getItem('cp_cli_v2'); return s ? JSON.parse(s) : SEED_CLIENTS; } catch { return SEED_CLIENTS; }
+  });
+
+  const [taxRate, setTaxRate] = useState<number>(() => {
+    const s = localStorage.getItem('cp_tax_v3');
+    return s ? parseFloat(s) : 15;
+  });
+
+  const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
+  const [filter,     setFilter]     = useState<'Tudo' | Pair>('Tudo');
+  const [query,      setQuery]      = useState('');
+
+  // Form state — operations
+  const [fPair,   setFPair]   = useState<Pair>('BRL/USDT');
+  const [fType,   setFType]   = useState<'Compra' | 'Venda'>('Compra');
+  const [fName,   setFName]   = useState('');
+  const [fDoc,    setFDoc]    = useState('');
+  const [fInput,  setFInput]  = useState('');
+  const [fCli,    setFCli]    = useState('');
+  const [fCost,   setFCost]   = useState('');
+  const [fStat,   setFStat]   = useState<TxStatus>('Concluído');
+  const [fNotes,  setFNotes]  = useState('');
+
+  // Form state — new client
+  const [ncName,    setNcName]    = useState('');
+  const [ncDoc,     setNcDoc]     = useState('');
+  const [ncCountry, setNcCountry] = useState('Brasil');
+  const [ncFlag,    setNcFlag]    = useState('🇧🇷');
+
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  // Persist
+  useEffect(() => { localStorage.setItem('cp_txs_v4', JSON.stringify(transactions)); }, [transactions]);
+  useEffect(() => { localStorage.setItem('cp_cli_v2', JSON.stringify(clients)); },     [clients]);
+  useEffect(() => { localStorage.setItem('cp_tax_v3', taxRate.toString()); },          [taxRate]);
+
+  // Preset spread
+  const applySpread = (pct: number) => {
+    const base = fPair === 'BRL/USDT' ? 5.20 : 6.90;
+    setFCost(base.toFixed(3));
+    setFCli((base * (1 + pct / 100)).toFixed(3));
+  };
+
+  // Accounting engine
+  const acc = useMemo(() => {
+    let ttv = 0, gross = 0, brlVol = 0, bobVol = 0, brlPnl = 0, bobPnl = 0, count = 0;
+    let brl = BASE_BRL, usdt = BASE_USDT, bob = BASE_BOB;
+
+    transactions.forEach(tx => {
+      if (tx.status !== 'Concluído') return;
+      count++;
+      if (tx.pair === 'BRL/USDT') {
+        const usd = tx.inputVal / tx.costRate;
+        ttv += usd; brlVol += usd; gross += tx.profitUsdt; brlPnl += tx.profitLocal;
+        if (tx.type === 'Compra') { brl += tx.inputVal;  usdt -= tx.outputVal; }
+        else                      { usdt += tx.inputVal; brl  -= tx.outputVal; }
+      } else {
+        ttv += tx.inputVal; bobVol += tx.inputVal; gross += tx.profitUsdt; bobPnl += tx.profitLocal;
+        if (tx.type === 'Venda') { usdt += tx.inputVal; bob  -= tx.outputVal; }
+        else                     { bob  += tx.inputVal; usdt -= tx.outputVal; }
+      }
+    });
+
+    const tax = gross > 0 ? gross * taxRate / 100 : 0;
+    return { ttv, gross, tax, net: gross - tax, brlVol, bobVol, brlPnl, bobPnl, count, brl, usdt, bob };
+  }, [transactions, taxRate]);
+
+  const volPct = useMemo(() => {
+    const total = acc.brlVol + acc.bobVol;
+    if (!total) return { brl: 50, bob: 50 };
+    return { brl: Math.round(acc.brlVol / total * 100), bob: Math.round(acc.bobVol / total * 100) };
+  }, [acc]);
+
+  const alerts = useMemo(() => {
+    const a: { level: 'warn' | 'crit'; msg: string }[] = [];
+    if (acc.brl  < 300_000) a.push({ level: 'crit', msg: 'Saldo BRL crítico (< R$ 300k). Execute rebalanceamento via OTC parceiro com urgência.' });
+    else if (acc.brl < 500_000) a.push({ level: 'warn', msg: 'Saldo BRL abaixo do nível operacional mínimo recomendado (R$ 500k).' });
+    if (acc.usdt < 70_000)  a.push({ level: 'crit', msg: 'Hot Wallet USDT abaixo do limite crítico (< 70k USDT). Rebalanceamento cripto imediato.' });
+    if (acc.bob  < 500_000) a.push({ level: 'warn', msg: 'Caixa físico BOB em nível de atenção (< Bs 500k). Verifique o caixa operacional em La Paz.' });
+    return a;
+  }, [acc]);
+
+  const filteredTxs = useMemo(() =>
+    transactions.filter(tx => {
+      const pairOk   = filter === 'Tudo' || tx.pair === filter;
+      const q        = query.toLowerCase();
+      const searchOk = !q || tx.clientName.toLowerCase().includes(q) || tx.id.toLowerCase().includes(q) || tx.clientDoc.includes(q);
+      return pairOk && searchOk;
+    }), [transactions, filter, query]);
+
+  // Operations
+  const submitTx = (e: React.FormEvent) => {
+    e.preventDefault();
+    const v = parseFloat(fInput), cliR = parseFloat(fCli), costR = parseFloat(fCost);
+    if ([v, cliR, costR].some(n => isNaN(n) || n <= 0)) { alert('Preencha todos os campos numéricos corretamente.'); return; }
+
+    let out = 0, profL = 0, profU = 0;
+    if (fPair === 'BRL/USDT') { out = v / cliR; profL = v * (1 - costR / cliR); profU = profL / costR; }
+    else                       { out = v * cliR; profL = v * (cliR - costR);     profU = profL / costR; }
+
+    setTxs(p => [{
+      id:          `TX-${Math.floor(1000 + Math.random() * 9000)}`,
+      timestamp:   nowTs(),
+      pair:        fPair,
+      type:        fType,
+      clientName:  fName.trim()  || 'Consumidor Final',
+      clientDoc:   fDoc.trim()   || '000.000.000-00',
+      inputVal:    v,
+      clientRate:  +cliR.toFixed(3),
+      costRate:    +costR.toFixed(3),
+      outputVal:   +out.toFixed(2),
+      profitLocal: +profL.toFixed(2),
+      profitUsdt:  +profU.toFixed(2),
+      status:      fStat,
+      notes:       fNotes,
+    }, ...p]);
+    setFInput(''); setFCli(''); setFCost(''); setFName(''); setFDoc(''); setFNotes('');
+  };
+
+  const simulateTx = () => {
+    const pair: Pair = Math.random() > 0.5 ? 'BRL/USDT' : 'USDT/BOB';
+    const vol   = Math.floor(10000 + Math.random() * 230000);
+    const cost  = pair === 'BRL/USDT' ? 5.18 + Math.random() * 0.08 : 6.85 + Math.random() * 0.12;
+    const cliR  = cost * (1 + (0.5 + Math.random() * 2) / 100);
+    const names = ['Gabriel Costa', 'Beatriz Neves', 'Lucas Pinto', 'Juliana Rocha', 'Fernando Lima', 'Mariana Souza'];
+    let out = 0, profL = 0, profU = 0;
+    if (pair === 'BRL/USDT') { out = vol / cliR; profL = vol * (1 - cost / cliR); profU = profL / cost; }
+    else                      { out = vol * cliR; profL = vol * (cliR - cost);     profU = profL / cost; }
+    setTxs(p => [{
+      id: `TX-${Math.floor(1000 + Math.random() * 9000)}`, timestamp: nowTs(), pair,
+      type: Math.random() > 0.5 ? 'Compra' : 'Venda',
+      clientName: names[Math.floor(Math.random() * names.length)],
+      clientDoc: `${Math.floor(100+Math.random()*900)}.${Math.floor(100+Math.random()*900)}.${Math.floor(100+Math.random()*900)}-${Math.floor(10+Math.random()*90)}`,
+      inputVal: vol, clientRate: +cliR.toFixed(3), costRate: +cost.toFixed(3),
+      outputVal: +out.toFixed(2), profitLocal: +profL.toFixed(2), profitUsdt: +profU.toFixed(2),
+      status: 'Concluído', notes: 'Simulação contábil',
+    }, ...p]);
+  };
+
+  const exportCSV = () => {
+    const rows = transactions.map(t =>
+      `"${t.id}","${t.timestamp}","${t.pair}","${t.type}","${t.clientName}","${t.clientDoc}",` +
+      `${t.inputVal},${t.clientRate},${t.costRate},${t.outputVal},${t.profitUsdt},"${t.status}","${t.notes}"`
+    );
+    const csv = 'ID,Timestamp,Par,Tipo,Cliente,Documento,Vol.Entrada,Tx.Cliente,Tx.Custo,Vol.Saída,Lucro.USD,Status,Notas\n' + rows.join('\n');
+    const a = Object.assign(document.createElement('a'), {
+      href: URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' })),
+      download: `crosspay_${new Date().toISOString().split('T')[0]}.csv`,
+    });
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  };
+
+  const importCSV = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try {
+        const lines = (ev.target?.result as string).split('\n');
+        const parsed: Transaction[] = [];
+        for (let i = 1; i < lines.length; i++) {
+          const m = lines[i].match(/(".*?"|[^",\s]+)(?=\s*,|\s*$)/g);
+          if (!m || m.length < 12) continue;
+          const c = m.map(x => x.replace(/^"|"$/g, ''));
+          parsed.push({
+            id: c[0], timestamp: c[1],
+            pair: c[2] === 'USDT/BOB' ? 'USDT/BOB' : 'BRL/USDT',
+            type: c[3] === 'Venda' ? 'Venda' : 'Compra',
+            clientName: c[4], clientDoc: c[5],
+            inputVal: +c[6], clientRate: +c[7], costRate: +c[8],
+            outputVal: +c[9], profitUsdt: +c[10], profitLocal: 0,
+            status: c[11] === 'Falhou' ? 'Falhou' : c[11] === 'Pendente' ? 'Pendente' : 'Concluído',
+            notes: c[12] || '',
+          });
+        }
+        if (parsed.length) { setTxs(p => [...parsed, ...p]); alert(`${parsed.length} transações importadas.`); }
+        else alert('Nenhuma transação válida encontrada no arquivo.');
+      } catch { alert('Erro ao processar o arquivo CSV.'); }
+    };
+    reader.readAsText(file);
+    if (fileRef.current) fileRef.current.value = '';
+  };
+
+  const addClient = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ncName.trim() || !ncDoc.trim()) return;
+    setClients(p => [{
+      id: `CLI-${String(p.length + 1).padStart(3, '0')}`,
+      name: ncName.trim(), doc: ncDoc.trim(), country: ncCountry, flag: ncFlag,
+      kyc: 'Em Análise', since: nowTs().split(' ')[0], txCount: 0, totalVolume: 0,
+    }, ...p]);
+    setNcName(''); setNcDoc('');
+  };
+
+  // ─── ICON helper ────────────────────────────────────────────────────────────
+  const TxIcon = ({ status }: { status: TxStatus }) => {
+    const cls = status === 'Concluído' ? 'ok' : status === 'Pendente' ? 'wait' : 'fail';
+    const sym = status === 'Concluído' ? '✓' : status === 'Pendente' ? '◷' : '✕';
+    return <div className={`tx-icon ${cls}`}>{sym}</div>;
+  };
+
+  // ─── RENDER ──────────────────────────────────────────────────────────────────
+  return (
+    <div className="app-shell">
+
+      {/* ── SIDEBAR ─────────────────────────────────────────────────────────── */}
+      <aside className={`sidebar${collapsed ? ' collapsed' : ''}`}>
+
+        <div className="sidebar-brand">
+          <img src="/logo.jpg" alt="Crosspay" className="brand-logo" />
+          <div className="brand-text">
+            <span className="brand-name">Crosspay</span>
+            <span className="brand-entity">Global SRL</span>
+          </div>
+        </div>
+
+        <nav className="sidebar-nav">
+          <span className="nav-group-label">Módulos</span>
+          {NAV.map(item => (
+            <div
+              key={item.id}
+              className={`nav-item${page === item.id ? ' active' : ''}`}
+              onClick={() => setPage(item.id)}
+            >
+              <span className="nav-icon">{item.icon}</span>
+              <span className="nav-label">{item.label}</span>
+              {item.id === 'treasury' && alerts.length > 0 && (
+                <span className="nav-badge">{alerts.length}</span>
+              )}
+            </div>
+          ))}
+
+          <span className="nav-group-label" style={{ marginTop: '8px' }}>Sistema</span>
+          <div
+            className={`nav-item${page === 'settings' ? ' active' : ''}`}
+            onClick={() => setPage('settings')}
+          >
+            <span className="nav-icon">⚙</span>
+            <span className="nav-label">Configurações</span>
+          </div>
+        </nav>
+
+        <div className="sidebar-footer">
+          <button className="collapse-btn" onClick={() => setCollapsed(p => !p)}>
+            <span className="collapse-icon">{collapsed ? '→' : '←'}</span>
+            <span className="collapse-label">Recolher menu</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* ── MAIN ────────────────────────────────────────────────────────────── */}
+      <div className="main-content">
+
+        {/* ── TOPBAR ────────────────────────────────────────────────────────── */}
+        <header className="topbar">
+          <div className="topbar-breadcrumb">
+            <span className="breadcrumb-company">Crosspay Global</span>
+            <span className="breadcrumb-sep">/</span>
+            <span className="breadcrumb-page">{PAGE_LABEL[page]}</span>
+          </div>
+          <div className="topbar-actions">
+            <div className="tax-control">
+              <span>Imposto diário</span>
+              <input
+                type="number"
+                min="0" max="100" step="0.5"
+                value={taxRate}
+                onChange={e => setTaxRate(Math.max(0, parseFloat(e.target.value) || 0))}
+              />
+              <span>%</span>
+            </div>
+            <div className="topbar-status">
+              <div className="status-indicator" />
+              <span>Sistema online</span>
+            </div>
+          </div>
+        </header>
+
+        {/* ── PAGE ────────────────────────────────────────────────────────────── */}
+        <div className="page-content">
+
+          {/* ══════════════════════════════════════════════ DASHBOARD ══════ */}
+          {page === 'dashboard' && (
+            <div className="gap-stack-lg">
+
+              {/* KPIs */}
+              <div className="kpi-grid">
+                <div className="kpi-card c1">
+                  <div className="kpi-eyebrow">Volume Transacionado (TTV)</div>
+                  <div className="kpi-value sky">{fmtUSD(acc.ttv)}</div>
+                  <div className="kpi-caption">{acc.count} operações concluídas · sessão atual</div>
+                </div>
+                <div className="kpi-card c2">
+                  <div className="kpi-eyebrow">Lucro Bruto de Spread</div>
+                  <div className="kpi-value emerald">{fmtUSD(acc.gross)}</div>
+                  <div className="kpi-caption">BRL: {fmtBRL(acc.brlPnl)} · BOB: {fmtBOB(acc.bobPnl)}</div>
+                </div>
+                <div className="kpi-card c3">
+                  <div className="kpi-eyebrow">Provisão Fiscal ({taxRate}%)</div>
+                  <div className="kpi-value amber">{fmtUSD(acc.tax)}</div>
+                  <div className="kpi-caption">Apuração sobre lucro consolidado do dia</div>
+                </div>
+                <div className="kpi-card c4">
+                  <div className="kpi-eyebrow">Lucro Líquido Estimado</div>
+                  <div className="kpi-value violet">{fmtUSD(acc.net)}</div>
+                  <div className="kpi-caption">Após provisão fiscal — base de distribuição</div>
+                </div>
+              </div>
+
+              {/* Main grid */}
+              <div className="dashboard-grid">
+
+                {/* Left column */}
+                <div className="gap-stack">
+
+                  {/* Volume chart */}
+                  <div className="card">
+                    <div className="card-header">
+                      <span className="card-title">Distribuição de Volume por Par</span>
+                      <span className="text-sky fw-700 font-mono" style={{ fontSize: '0.82rem' }}>
+                        Total: {fmtUSD(acc.ttv)}
+                      </span>
+                    </div>
+                    <div className="card-body">
+                      <div className="vol-bar-outer">
+                        <div className="vol-bar-seg sky"    style={{ width: `${volPct.brl}%` }} />
+                        <div className="vol-bar-seg violet" style={{ width: `${volPct.bob}%` }} />
+                      </div>
+                      <div className="vol-legend">
+                        <div className="legend-item">
+                          <div className="legend-dot sky" />
+                          <span>BRL/USDT — {fmtUSD(acc.brlVol)} ({volPct.brl}%)</span>
+                        </div>
+                        <div className="legend-item">
+                          <div className="legend-dot violet" />
+                          <span>USDT/BOB — {fmtUSD(acc.bobVol)} ({volPct.bob}%)</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Recent transactions */}
+                  <div className="card">
+                    <div className="card-header">
+                      <span className="card-title">Transações Recentes</span>
+                      <button className="btn btn-ghost" onClick={() => setPage('operations')}>Ver todas →</button>
+                    </div>
+                    <div className="card-body-flush">
+                      {transactions.slice(0, 5).map(tx => (
+                        <div key={tx.id} className="tx-feed-item" onClick={() => setSelectedTx(tx)}>
+                          <div className="tx-feed-left">
+                            <TxIcon status={tx.status} />
+                            <div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <span className="tx-feed-id">{tx.id}</span>
+                                <span className="pair-tag">{tx.pair}</span>
+                              </div>
+                              <div className="tx-feed-name">{tx.clientName}</div>
+                              <div className="tx-feed-time">{tx.timestamp}</div>
+                            </div>
+                          </div>
+                          <span className="tx-profit">
+                            {tx.status === 'Falhou' ? '—' : fmtUSD(tx.profitUsdt)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right column */}
+                <div className="gap-stack">
+
+                  {/* Wallets */}
+                  <div className="card">
+                    <div className="card-header">
+                      <span className="card-title">Carteiras Corporativas</span>
+                    </div>
+                    <div className="card-body">
+                      <div className="wallet-list">
+                        <div className={`wallet-row${acc.brl < 300000 ? ' crit' : acc.brl < 500000 ? ' warn' : ''}`}>
+                          <div className="wallet-meta">
+                            <div className="wallet-label">Conta BRL · Pix</div>
+                            <div className="wallet-value">{fmtBRL(acc.brl)}</div>
+                          </div>
+                          <span className="currency-tag brl">BRL</span>
+                        </div>
+                        <div className={`wallet-row${acc.usdt < 70000 ? ' crit' : ''}`}>
+                          <div className="wallet-meta">
+                            <div className="wallet-label">Hot Wallet · Tether</div>
+                            <div className="wallet-value">{fmtNum(acc.usdt)} USDT</div>
+                          </div>
+                          <span className="currency-tag usdt">USDT</span>
+                        </div>
+                        <div className={`wallet-row${acc.bob < 500000 ? ' warn' : ''}`}>
+                          <div className="wallet-meta">
+                            <div className="wallet-label">Caixa La Paz · Físico</div>
+                            <div className="wallet-value">{fmtBOB(acc.bob)}</div>
+                          </div>
+                          <span className="currency-tag bob">BOB</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Alerts */}
+                  {alerts.length > 0 && (
+                    <div>
+                      {alerts.map((a, i) => (
+                        <div key={i} className={`alert ${a.level}`}>
+                          <span className="alert-ico">{a.level === 'crit' ? '🔴' : '⚠️'}</span>
+                          <div><strong>{a.level === 'crit' ? 'CRÍTICO' : 'ATENÇÃO'}:</strong> {a.msg}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ══════════════════════════════════════════════ OPERATIONS ═════ */}
+          {page === 'operations' && (
+            <div className="ops-grid">
+
+              {/* Form panel */}
+              <div className="card" style={{ height: 'fit-content' }}>
+                <div className="card-header">
+                  <span className="card-title">Nova Operação de Câmbio</span>
+                  <span className="text-xmuted" style={{ fontSize: '0.72rem' }}>Mesa 01</span>
+                </div>
+                <div className="card-body">
+                  <form onSubmit={submitTx} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+
+                    <div className="field form-col-full">
+                      <label className="field-label">Nome do Cliente / Empresa</label>
+                      <input className="field-input" type="text" placeholder="Ex: Roberto Arcanjo"
+                        value={fName} onChange={e => setFName(e.target.value)} required />
+                    </div>
+
+                    <div className="field form-col-full">
+                      <label className="field-label">CPF / CNPJ / Identificação</label>
+                      <input className="field-input" type="text" placeholder="Ex: 123.456.789-00"
+                        value={fDoc} onChange={e => setFDoc(e.target.value)} required />
+                    </div>
+
+                    <div className="form-grid">
+                      <div className="field">
+                        <label className="field-label">Par de Câmbio</label>
+                        <select className="field-select" value={fPair}
+                          onChange={e => { setFPair(e.target.value as Pair); setFInput(''); setFCli(''); setFCost(''); }}>
+                          <option value="BRL/USDT">BRL / USDT</option>
+                          <option value="USDT/BOB">USDT / BOB</option>
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label className="field-label">Tipo</label>
+                        <select className="field-select" value={fType} onChange={e => setFType(e.target.value as any)}>
+                          <option value="Compra">Compra (Recebe entrada)</option>
+                          <option value="Venda">Venda (Entrega saída)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="field form-col-full">
+                      <label className="field-label">
+                        Volume de Entrada ({fPair.split('/')[0]})
+                      </label>
+                      <input className="field-input" type="number" step="any"
+                        placeholder={fPair === 'BRL/USDT' ? '100000' : '20000'}
+                        value={fInput} onChange={e => setFInput(e.target.value)} required />
+                    </div>
+
+                    <div className="form-grid">
+                      <div className="field">
+                        <label className="field-label">Taxa de Custo</label>
+                        <input className="field-input" type="number" step="any"
+                          placeholder={fPair === 'BRL/USDT' ? '5.200' : '6.900'}
+                          value={fCost} onChange={e => setFCost(e.target.value)} required />
+                      </div>
+                      <div className="field">
+                        <label className="field-label">Taxa ao Cliente</label>
+                        <input className="field-input" type="number" step="any"
+                          placeholder={fPair === 'BRL/USDT' ? '5.250' : '6.950'}
+                          value={fCli} onChange={e => setFCli(e.target.value)} required />
+                      </div>
+                    </div>
+
+                    <div className="field form-col-full">
+                      <label className="field-label">Spread Rápido</label>
+                      <div className="preset-row">
+                        {[0.5, 1.0, 1.5, 2.0].map(p => (
+                          <button key={p} type="button" className="spread-chip" onClick={() => applySpread(p)}>
+                            +{p.toFixed(1)}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="form-grid">
+                      <div className="field">
+                        <label className="field-label">Status</label>
+                        <select className="field-select" value={fStat} onChange={e => setFStat(e.target.value as TxStatus)}>
+                          <option value="Concluído">Concluído</option>
+                          <option value="Pendente">Pendente</option>
+                          <option value="Falhou">Falhou</option>
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label className="field-label">Notas Internas</label>
+                        <input className="field-input" type="text" placeholder="Observações..."
+                          value={fNotes} onChange={e => setFNotes(e.target.value)} />
+                      </div>
+                    </div>
+
+                    <button type="submit" className="btn btn-primary"
+                      style={{ width: '100%', justifyContent: 'center', padding: '10px', marginTop: '4px' }}>
+                      + Registrar Operação
+                    </button>
+                  </form>
+                </div>
+              </div>
+
+              {/* Table panel */}
+              <div className="card">
+                <div className="card-header">
+                  <span className="card-title">Planilha de Conciliação</span>
+                  <div className="card-actions">
+                    <input className="search-input" placeholder="Buscar cliente ou ID..."
+                      value={query} onChange={e => setQuery(e.target.value)} />
+                    <div className="filter-tabs">
+                      {(['Tudo', 'BRL/USDT', 'USDT/BOB'] as const).map(f => (
+                        <button key={f} className={`filter-tab${filter === f ? ' active' : ''}`}
+                          onClick={() => setFilter(f)}>{f}</button>
+                      ))}
+                    </div>
+                    <button className="btn btn-ghost" onClick={simulateTx} title="Gerar operação aleatória">⚡</button>
+                    <button className="btn btn-ghost" onClick={() => fileRef.current?.click()} title="Importar CSV">↑ CSV</button>
+                    <input type="file" ref={fileRef} style={{ display: 'none' }} accept=".csv" onChange={importCSV} />
+                    <button className="btn btn-ghost" onClick={exportCSV} title="Exportar CSV">↓ CSV</button>
+                  </div>
+                </div>
+                <div className="table-scroll">
+                  {filteredTxs.length === 0 ? (
+                    <div className="empty-state">
+                      <div className="empty-state-icon">📋</div>
+                      <div className="empty-state-text">Nenhuma transação encontrada</div>
+                    </div>
+                  ) : (
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Data / Hora</th>
+                          <th>ID</th>
+                          <th>Contraparte</th>
+                          <th>Par</th>
+                          <th className="align-right">Vol. Entrada</th>
+                          <th className="align-right">Tx. Custo</th>
+                          <th className="align-right">Tx. Cliente</th>
+                          <th className="align-right">Vol. Saída</th>
+                          <th className="align-right">Lucro USD</th>
+                          <th className="align-center">Status</th>
+                          <th className="align-center">—</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredTxs.map(tx => (
+                          <tr key={tx.id} onClick={() => setSelectedTx(tx)}>
+                            <td style={{ color: 'var(--text-low)', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>{tx.timestamp}</td>
+                            <td>
+                              <span className="mono fw-700" style={{ fontSize: '0.78rem' }}>{tx.id}</span>
+                            </td>
+                            <td>
+                              <div style={{ fontWeight: 600, fontSize: '0.83rem' }}>{tx.clientName}</div>
+                              <div style={{ fontSize: '0.7rem', color: 'var(--text-low)' }}>{tx.clientDoc}</div>
+                            </td>
+                            <td><span className="pair-tag">{tx.pair}</span></td>
+                            <td className="align-right mono" style={{ fontSize: '0.8rem' }}>
+                              {fmtNum(tx.inputVal)} <span style={{ color: 'var(--text-low)' }}>{tx.pair.split('/')[0]}</span>
+                            </td>
+                            <td className="align-right mono" style={{ fontSize: '0.8rem', color: 'var(--text-medium)' }}>{fmtNum(tx.costRate)}</td>
+                            <td className="align-right mono" style={{ fontSize: '0.8rem', color: 'var(--text-medium)' }}>{fmtNum(tx.clientRate)}</td>
+                            <td className="align-right mono text-sky" style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                              {fmtNum(tx.outputVal)} <span style={{ color: 'var(--text-low)' }}>{tx.pair.split('/')[1]}</span>
+                            </td>
+                            <td className="align-right mono text-emerald fw-700" style={{ fontSize: '0.82rem' }}>
+                              {tx.status === 'Falhou' ? <span style={{ color: 'var(--text-xlow)' }}>—</span> : fmtUSD(tx.profitUsdt)}
+                            </td>
+                            <td className="align-center" onClick={e => e.stopPropagation()}>
+                              <select
+                                className={`status-select s-${tx.status.toLowerCase()}`}
+                                value={tx.status}
+                                onChange={e => setTxs(p => p.map(t => t.id === tx.id ? { ...t, status: e.target.value as TxStatus } : t))}
+                              >
+                                <option value="Concluído">Concluído</option>
+                                <option value="Pendente">Pendente</option>
+                                <option value="Falhou">Falhou</option>
+                              </select>
+                            </td>
+                            <td className="align-center" onClick={e => e.stopPropagation()}>
+                              <button className="icon-btn"
+                                onClick={() => { if (confirm('Excluir transação?')) setTxs(p => p.filter(t => t.id !== tx.id)); }}
+                                title="Excluir">✕</button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ══════════════════════════════════════════════ TREASURY ═══════ */}
+          {page === 'treasury' && (
+            <div className="gap-stack-lg">
+              {alerts.length > 0 && (
+                <div>{alerts.map((a, i) => (
+                  <div key={i} className={`alert ${a.level}`}>
+                    <span className="alert-ico">{a.level === 'crit' ? '🔴' : '⚠️'}</span>
+                    <div><strong>{a.level === 'crit' ? 'ALERTA CRÍTICO' : 'ATENÇÃO'}:</strong> {a.msg}</div>
+                  </div>
+                ))}</div>
+              )}
+
+              {/* Wallet KPIs */}
+              <div className="kpi-grid">
+                <div className={`kpi-card c1${acc.brl < 300000 ? ' crit' : acc.brl < 500000 ? ' warn' : ''}`}>
+                  <div className="kpi-eyebrow">Conta Corrente BRL · Pix / Bancos</div>
+                  <div className="kpi-value sky" style={{ fontSize: '1.6rem' }}>{fmtBRL(acc.brl)}</div>
+                  <div className="kpi-caption">Saldo líquido por partida dobrada</div>
+                </div>
+                <div className="kpi-card c2">
+                  <div className="kpi-eyebrow">Hot Wallet USDT · Tether On-Chain</div>
+                  <div className="kpi-value emerald" style={{ fontSize: '1.6rem' }}>{fmtNum(acc.usdt)} USDT</div>
+                  <div className="kpi-caption">Stablecoin em custódia própria</div>
+                </div>
+                <div className="kpi-card c4">
+                  <div className="kpi-eyebrow">Caixa Físico BOB · La Paz</div>
+                  <div className="kpi-value violet" style={{ fontSize: '1.6rem' }}>{fmtBOB(acc.bob)}</div>
+                  <div className="kpi-caption">Boliviano em operação presencial</div>
+                </div>
+              </div>
+
+              {/* Detail breakdown */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-5)' }}>
+                {[
+                  {
+                    title: 'Detalhamento — BRL / USDT',
+                    rows: [
+                      { k: 'Volume BRL transacionado',   v: fmtBRL(acc.brlVol * 5.20) },
+                      { k: 'Equivalente USD',            v: fmtUSD(acc.brlVol) },
+                      { k: 'Resultado do par (BRL)',     v: fmtBRL(acc.brlPnl) },
+                      { k: 'Resultado do par (USD)',     v: fmtUSD(acc.ttv > 0 ? acc.gross * acc.brlVol / acc.ttv : 0) },
+                    ]
+                  },
+                  {
+                    title: 'Detalhamento — USDT / BOB',
+                    rows: [
+                      { k: 'Volume USDT transacionado',  v: `${fmtNum(acc.bobVol)} USDT` },
+                      { k: 'Equivalente BOB',            v: fmtBOB(acc.bobVol * 6.90) },
+                      { k: 'Resultado do par (BOB)',     v: fmtBOB(acc.bobPnl) },
+                      { k: 'Resultado do par (USD)',     v: fmtUSD(acc.ttv > 0 ? acc.gross * acc.bobVol / acc.ttv : 0) },
+                    ]
+                  }
+                ].map(panel => (
+                  <div className="card" key={panel.title}>
+                    <div className="card-header"><span className="card-title">{panel.title}</span></div>
+                    <div className="card-body">
+                      {panel.rows.map(r => (
+                        <div key={r.k} className="data-row">
+                          <span className="data-key">{r.k}</span>
+                          <span className="data-val">{r.v}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Fiscal summary */}
+              <div className="card">
+                <div className="card-header">
+                  <span className="card-title">Demonstrativo Fiscal — Apuração do Dia</span>
+                </div>
+                <div className="card-body">
+                  <div className={`fiscal-row`}>
+                    <span className="fiscal-key">Receita Bruta de Spreads</span>
+                    <span className="fiscal-val text-emerald">{fmtUSD(acc.gross)}</span>
+                  </div>
+                  <div className="fiscal-row">
+                    <span className="fiscal-key">( – ) Provisão Fiscal {taxRate}%</span>
+                    <span className="fiscal-val text-rose">– {fmtUSD(acc.tax)}</span>
+                  </div>
+                  <div className="fiscal-row total">
+                    <span className="fiscal-key">Lucro Líquido Estimado</span>
+                    <span className="fiscal-val text-sky">{fmtUSD(acc.net)}</span>
+                  </div>
+                  <div className="fiscal-row">
+                    <span className="fiscal-key">Margem Média de Spread</span>
+                    <span className="fiscal-val text-amber">{acc.ttv > 0 ? fmtPct(acc.gross / acc.ttv * 100) : '—'}</span>
+                  </div>
+                  <div className="fiscal-row">
+                    <span className="fiscal-key">Operações Concluídas</span>
+                    <span className="fiscal-val">{acc.count} operações</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ══════════════════════════════════════════════ COMPLIANCE ══════ */}
+          {page === 'compliance' && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 300px', gap: 'var(--space-5)' }}>
+
+              <div className="card">
+                <div className="card-header">
+                  <span className="card-title">Cadastro de Contrapartes</span>
+                  <div className="card-actions">
+                    {(['Aprovado', 'Em Análise', 'Bloqueado'] as KycStatus[]).map(k => {
+                      const cls = k === 'Aprovado' ? 'k-aprovado' : k === 'Em Análise' ? 'k-analise' : 'k-bloqueado';
+                      return (
+                        <span key={k} className={`kyc-tag ${cls}`}>
+                          {k}: {clients.filter(c => c.kyc === k).length}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Contraparte</th>
+                        <th>Documento</th>
+                        <th>País</th>
+                        <th className="align-center">KYC</th>
+                        <th className="align-right">Transações</th>
+                        <th className="align-right">Volume Total</th>
+                        <th>Desde</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {clients.map(c => {
+                        const cls = c.kyc === 'Aprovado' ? 'k-aprovado' : c.kyc === 'Em Análise' ? 'k-analise' : 'k-bloqueado';
+                        return (
+                          <tr key={c.id}>
+                            <td>
+                              <div className="profile-row">
+                                <div className="client-avatar">{initials(c.name)}</div>
+                                <div>
+                                  <div style={{ fontWeight: 600, fontSize: '0.83rem' }}>{c.name}</div>
+                                  <div style={{ fontSize: '0.7rem', color: 'var(--text-low)' }}>{c.id}</div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="mono" style={{ fontSize: '0.78rem', color: 'var(--text-medium)' }}>{c.doc}</td>
+                            <td>
+                              <span style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '0.82rem' }}>
+                                {c.flag} {c.country}
+                              </span>
+                            </td>
+                            <td className="align-center">
+                              <span className={`kyc-tag ${cls}`}>{c.kyc}</span>
+                            </td>
+                            <td className="align-right mono fw-700" style={{ fontSize: '0.82rem' }}>{c.txCount}</td>
+                            <td className="align-right mono text-emerald fw-700" style={{ fontSize: '0.82rem' }}>
+                              {c.totalVolume > 0 ? fmtBRL(c.totalVolume) : '—'}
+                            </td>
+                            <td style={{ fontSize: '0.78rem', color: 'var(--text-low)' }}>{c.since}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* New client form */}
+              <div className="card" style={{ height: 'fit-content' }}>
+                <div className="card-header"><span className="card-title">Novo Cadastro</span></div>
+                <div className="card-body">
+                  <form onSubmit={addClient} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    <div className="field">
+                      <label className="field-label">Nome / Razão Social</label>
+                      <input className="field-input" type="text" placeholder="Ex: João da Silva"
+                        value={ncName} onChange={e => setNcName(e.target.value)} required />
+                    </div>
+                    <div className="field">
+                      <label className="field-label">Documento</label>
+                      <input className="field-input" type="text" placeholder="CPF / CNPJ / ID"
+                        value={ncDoc} onChange={e => setNcDoc(e.target.value)} required />
+                    </div>
+                    <div className="field">
+                      <label className="field-label">País</label>
+                      <select className="field-select" value={ncCountry} onChange={e => {
+                        setNcCountry(e.target.value);
+                        setNcFlag(e.target.value === 'Brasil' ? '🇧🇷' : e.target.value === 'Bolívia' ? '🇧🇴' : '🌐');
+                      }}>
+                        <option>Brasil</option>
+                        <option>Bolívia</option>
+                        <option>Argentina</option>
+                        <option>Outro</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label className="field-label">Status KYC inicial</label>
+                      <select className="field-select" disabled>
+                        <option>Em Análise</option>
+                      </select>
+                      <span className="field-hint">Todo novo cliente começa em análise.</span>
+                    </div>
+                    <button type="submit" className="btn btn-primary"
+                      style={{ width: '100%', justifyContent: 'center', marginTop: '4px' }}>
+                      + Cadastrar Contraparte
+                    </button>
+                  </form>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ══════════════════════════════════════════════ SETTINGS ═══════ */}
+          {page === 'settings' && (
+            <div className="gap-stack-lg" style={{ maxWidth: '580px' }}>
+              <div className="card">
+                <div className="card-header"><span className="card-title">Parâmetros Fiscais</span></div>
+                <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div className="field">
+                    <label className="field-label">Alíquota de Imposto Diário (%)</label>
+                    <input className="field-input" type="number" min="0" max="100" step="0.5"
+                      value={taxRate} onChange={e => setTaxRate(parseFloat(e.target.value) || 0)} />
+                    <span className="field-hint">
+                      Aplicado sobre o lucro bruto consolidado ao final do dia. Alterações refletem imediatamente em todos os módulos.
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="card">
+                <div className="card-header"><span className="card-title">Informações da Entidade</span></div>
+                <div className="card-body">
+                  {[
+                    { k: 'Razão Social',    v: 'EMPRESA TECNOLÓGICA FINANCIERA CROSSPAY GLOBAL SRL' },
+                    { k: 'Objeto Social',   v: 'Intermediação tecnológica, câmbio digital, blockchain e stablecoins' },
+                    { k: 'Pares Operacionais', v: 'BRL / USDT · USDT / BOB' },
+                    { k: 'Jurisdição',      v: 'Bolívia — Estado Plurinacional' },
+                    { k: 'Versão do Sistema', v: '3.0.0-enterprise' },
+                  ].map(r => (
+                    <div key={r.k} className="data-row">
+                      <span className="data-key">{r.k}</span>
+                      <span className="data-val" style={{ fontFamily: 'var(--font-sans)', fontSize: '0.8rem', textAlign: 'right' }}>{r.v}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="card">
+                <div className="card-header"><span className="card-title">Gerenciamento de Dados</span></div>
+                <div className="card-body" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button className="btn btn-ghost" onClick={exportCSV}>↓ Exportar transações (CSV)</button>
+                  <button className="btn btn-danger" onClick={() => {
+                    if (confirm('Resetar transações para os dados de demonstração?')) setTxs(SEED_TXS);
+                  }}>⟳ Restaurar dados demo</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+        </div>{/* end .page-content */}
+      </div>{/* end .main-content */}
+
+      {/* ══════════════════════════════════════════════════ RECEIPT MODAL ══ */}
+      {selectedTx && (
+        <div className="modal-overlay" onClick={() => setSelectedTx(null)}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <button className="modal-x" onClick={() => setSelectedTx(null)}>✕</button>
+
+            <div className="receipt-header">
+              <img src="/logo.jpg" alt="Crosspay" className="receipt-logo" />
+              <div className="receipt-company-name">Crosspay Global SRL</div>
+              <div className="receipt-doc-title">Comprovante de Operação</div>
+              <div className="receipt-id">{selectedTx.id}</div>
+            </div>
+
+            <hr className="receipt-sep" />
+
+            {[
+              { k: 'Data e Hora',     v: selectedTx.timestamp },
+              { k: 'Par de Câmbio',   v: selectedTx.pair },
+              { k: 'Tipo',            v: selectedTx.type },
+            ].map(r => (
+              <div key={r.k} className="data-row">
+                <span className="data-key">{r.k}</span>
+                <span className="data-val">{r.v}</span>
+              </div>
+            ))}
+
+            <hr className="receipt-sep" />
+
+            {[
+              { k: 'Contraparte',   v: selectedTx.clientName },
+              { k: 'Documento',     v: selectedTx.clientDoc  },
+            ].map(r => (
+              <div key={r.k} className="data-row">
+                <span className="data-key">{r.k}</span>
+                <span className="data-val">{r.v}</span>
+              </div>
+            ))}
+
+            <hr className="receipt-sep" />
+
+            <div className="data-row">
+              <span className="data-key">Entregue pelo cliente</span>
+              <span className="data-val text-sky">{fmtNum(selectedTx.inputVal)} {selectedTx.pair.split('/')[0]}</span>
+            </div>
+            <div className="data-row">
+              <span className="data-key">Taxa acordada</span>
+              <span className="data-val font-mono">{selectedTx.clientRate}</span>
+            </div>
+            <div className="data-row">
+              <span className="data-key">Taxa de custo (mesa)</span>
+              <span className="data-val font-mono text-xmuted">{selectedTx.costRate}</span>
+            </div>
+            <div className="data-row">
+              <span className="data-key">Liquidado ao cliente</span>
+              <span className="data-val text-emerald fw-700">{fmtNum(selectedTx.outputVal)} {selectedTx.pair.split('/')[1]}</span>
+            </div>
+            {selectedTx.status !== 'Falhou' && (
+              <div className="data-row">
+                <span className="data-key">Margem da mesa</span>
+                <span className="data-val text-sky fw-700">{fmtUSD(selectedTx.profitUsdt)}</span>
+              </div>
+            )}
+            {selectedTx.notes && (
+              <div className="data-row">
+                <span className="data-key">Observações</span>
+                <span className="data-val text-xmuted" style={{ fontSize: '0.78rem', fontFamily: 'var(--font-sans)' }}>{selectedTx.notes}</span>
+              </div>
+            )}
+
+            <div className={`receipt-status-stamp s-${selectedTx.status.toLowerCase()}`}>
+              {selectedTx.status === 'Concluído' ? '● Operação Liquidada' : selectedTx.status === 'Pendente' ? '◷ Aguardando Liquidação' : '✕ Operação Cancelada'}
+            </div>
+
+            <div style={{ marginTop: '16px' }}>
+              <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', padding: '10px' }}
+                onClick={() => window.print()}>
+                🖨 Imprimir Comprovante
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}
